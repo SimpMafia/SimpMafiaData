@@ -127,7 +127,7 @@ def streamer():
         'Authorization': 'Bearer ' + os.environ['MY_AUTHORIZATION']
     }
     # A list of up to 100 streamer logins
-    streamers = ['cm_nyc', 'snoozefighting', 'scentless_apprentice', 'Rinzson', 'extrahotchicken', 'clearjoker',
+    streamers = ['cm_nyc', 'snoozefighting', 'scentlessoppa', 'Rinzson', 'extrahotchicken', 'clearjoker',
                  'chato__', 'keokeofofeo', 'crispyjenny', 'mommygivememilk', 'philski', 'sattamxSAM', 'salamigal',
                  'nessalpaca', 'Domorobogato', 'stinkycarnival', 'commandercooder', 'hazelbunni', 'luxcess', 'ulumaika', 'tikitacotony', 'Ginasno1', 'aznricecakes', 'Koi_ana', 'Mysterium0619', 'prettygoodgaming_',  'cooksux']
     dicts = {}
