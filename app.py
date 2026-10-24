@@ -1,6 +1,9 @@
 from flask import Flask, jsonify
 import os
 import requests
+import time
+from datetime import datetime, timezone
+from threading import Lock
 import json
 app = Flask(__name__)
 
@@ -154,6 +157,120 @@ def streamer():
 
 
     return data
+
+
+
+# YouTube media kit stats.
+# Cache is per server worker and resets when the app restarts.
+_youtube_cache = {
+    "data": None,
+    "next_attempt": 0,
+}
+_youtube_lock = Lock()
+
+
+@app.route("/youtube-stats/", methods=["GET"])
+def youtube_stats():
+    with _youtube_lock:
+        now = time.monotonic()
+
+        if now >= _youtube_cache["next_attempt"]:
+            api_key = os.environ.get("YOUTUBE_API_KEY", "").strip()
+
+            if not api_key:
+                response = jsonify({
+                    "error": "YouTube API key is not configured."
+                })
+                response.headers["Access-Control-Allow-Origin"] = "*"
+                return response, 503
+
+            try:
+                result = requests.get(
+                    "https://www.googleapis.com/youtube/v3/channels",
+                    params={
+                        "part": "statistics",
+                        "forHandle": "@Chato13",
+                        "key": api_key,
+                    },
+                    timeout=10,
+                )
+                result.raise_for_status()
+
+                items = result.json().get("items", [])
+                if not items:
+                    raise ValueError("Channel not found")
+
+                stats = items[0]["statistics"]
+
+                if stats.get("hiddenSubscriberCount"):
+                    raise ValueError("Subscriber count is hidden")
+
+                count = int(stats["subscriberCount"])
+                if count < 0:
+                    raise ValueError("Invalid subscriber count")
+
+                _youtube_cache["data"] = {
+                    "platform": "youtube",
+                    "handle": "@Chato13",
+                    "subscribers": count,
+                    "updated_at": datetime.now(timezone.utc).isoformat(),
+                }
+                _youtube_cache["next_attempt"] = (
+                    time.monotonic() + 6 * 60 * 60
+                )
+
+            except (
+                requests.RequestException,
+                ValueError,
+                KeyError,
+                TypeError,
+                IndexError,
+            ):
+                # Avoid logging the request URL, which contains the API key.
+                app.logger.warning("Could not update YouTube stats.")
+
+                # Wait five minutes before trying again.
+                _youtube_cache["next_attempt"] = time.monotonic() + 300
+
+                cached = _youtube_cache["data"]
+                if cached is not None:
+                    cached["stale"] = True
+
+        cached = _youtube_cache["data"]
+
+        if cached is None:
+            response = jsonify({
+                "error": "YouTube stats are temporarily unavailable."
+            })
+            status = 503
+        else:
+            response = jsonify({
+                **cached,
+                "stale": cached.get("stale", False),
+            })
+            status = 200
+
+        # This endpoint exposes public counts only.
+        response.headers["Access-Control-Allow-Origin"] = "*"
+        response.headers["Cache-Control"] = "no-store"
+        return response, status
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 
