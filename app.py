@@ -131,7 +131,7 @@ def streamer():
     }
     # A list of up to 100 streamer logins
     streamers = ['cm_nyc', 'snoozefighting', 'scentlessoppa', 'Rinzson', 'extrahotchicken', 'clearjoker',
-                 'chato__', 'keokeofofeo', 'crispyjenny', 'mommygivememilk', 'philski', 'sattamxSAM', 'salamigal',
+                 'chato__', 'keokeofofeo', 'crispyjenny', 'mommygivememilk', 'philski', 'Samx', 'salamigal',
                  'nessalpaca', 'Domorobogato', 'stinkycarnival', 'commandercooder', 'hazelbunni', 'luxcess', 'ulumaika', 'tikitacotony', 'Ginasno1', 'aznricecakes', 'Koi_ana', 'Mysterium0619', 'prettygoodgaming_',  'cooksux']
     dicts = {}
 
