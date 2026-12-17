@@ -11,10 +11,12 @@ import time
 
 import requests
 
-ROSTER = json.loads(Path(__file__).with_name("reach_accounts.json").read_text())
+import roster
+
 ACTORS = {
-    "instagram": ("apify~instagram-profile-scraper", "usernames", "followersCount"),
-    "tiktok": ("lightmoon~tiktok-profile-info-scraper", "profiles", "followers"),
+    "instagram": ("apify~instagram-profile-scraper", "usernames", "followersCount", "0.07"),
+    "tiktok": ("lightmoon~tiktok-profile-info-scraper", "profiles", "followers", "0.07"),
+    "x": ("automly~x-twitter-user-profile-scraper", "usernames", "followers", "0.01"),
 }
 LOG = logging.getLogger(__name__)
 CACHE = Path(tempfile.gettempdir()) / "simpmafia-reach-v1.json"
@@ -22,8 +24,8 @@ _lock = threading.Lock()
 _retry_after = 0
 
 
-def handles(platform):
-    return sorted({key.split(":", 1)[1] for accounts in ROSTER.values()
+def handles(platform, accounts_by_member):
+    return sorted({key.split(":", 1)[1] for accounts in accounts_by_member.values()
                    for key in accounts if key.startswith(platform + ":")})
 
 
@@ -38,11 +40,11 @@ def apify(method, path, timeout=10, **kwargs):
     return response.json() if method != "PUT" else None
 
 
-def social_counts(platform):
-    actor, field, metric = ACTORS[platform]
-    names = handles(platform)
+def social_counts(platform, accounts_by_member):
+    actor, field, metric, budget = ACTORS[platform]
+    names = handles(platform, accounts_by_member)
     rows = apify("POST", f"actors/{actor}/run-sync-get-dataset-items",
-                 params={"maxTotalChargeUsd": "0.07", "timeout": 150,
+                 params={"maxTotalChargeUsd": budget, "timeout": 150,
                          "fields": "username," + metric},
                  json={field: names}, timeout=170)
     for row in rows:
@@ -51,13 +53,13 @@ def social_counts(platform):
             yield name, row[metric]
 
 
-def youtube_counts():
+def youtube_counts(accounts_by_member):
     api_key = os.environ["YOUTUBE_API_KEY"]
-    for name in handles("youtube"):
+    for name in handles("youtube", accounts_by_member):
         try:
+            lookup = {"id": name[3:]} if name.startswith("id:") else {"forHandle": "@" + name}
             result = requests.get("https://www.googleapis.com/youtube/v3/channels",
-                                  params={"part": "statistics", "forHandle": "@" + name,
-                                          "key": api_key}, timeout=7)
+                                  params={"part": "statistics", "key": api_key, **lookup}, timeout=7)
             result.raise_for_status()
             stats = result.json()["items"][0]["statistics"]
             if not stats.get("hiddenSubscriberCount"):
@@ -67,8 +69,11 @@ def youtube_counts():
             LOG.warning("YouTube count unavailable for %s", name)
 
 
-def twitch_counts(twitch_get):
-    users = twitch_get("users", login=handles("twitch"))["data"]
+def twitch_counts(twitch_get, accounts_by_member):
+    names = handles("twitch", accounts_by_member)
+    users = []
+    for i in range(0, len(names), 100):
+        users.extend(twitch_get("users", login=names[i:i + 100])["data"])
     for user in users:
         try:
             result = twitch_get("channels/followers", broadcaster_id=user["id"])
@@ -77,15 +82,17 @@ def twitch_counts(twitch_get):
             LOG.warning("Twitch count unavailable for %s (%s)", user["login"], type(error).__name__)
 
 
-def collect(platform, twitch_get):
+def collect(platform, twitch_get, accounts_by_member):
     counts = {}
+    if not handles(platform, accounts_by_member):
+        return counts
     try:
         if platform == "youtube":
-            rows = youtube_counts()
+            rows = youtube_counts(accounts_by_member)
         elif platform == "twitch":
-            rows = twitch_counts(twitch_get)
+            rows = twitch_counts(twitch_get, accounts_by_member)
         else:
-            rows = social_counts(platform)
+            rows = social_counts(platform, accounts_by_member)
         for name, count in rows:
             if type(count) is int and count >= 0:
                 counts[f"{platform}:{name}"] = count
@@ -94,11 +101,12 @@ def collect(platform, twitch_get):
     return counts
 
 
-def totals(state):
-    counts = state.get("counts", {})
+def totals(state, accounts_by_member):
+    active = {key for group in accounts_by_member.values() for key in group}
+    counts = {k: v for k, v in state.get("counts", {}).items() if k in active}
     members = {}
     missing = []
-    for member, accounts in ROSTER.items():
+    for member, accounts in accounts_by_member.items():
         unavailable = [key for key in accounts if key not in counts]
         if unavailable:
             missing.extend(unavailable)
@@ -118,7 +126,7 @@ def save_local(state):
     tmp.replace(CACHE)
 
 
-def refresh(day, twitch_get):
+def refresh(day, twitch_get, accounts_by_member):
     # A named Apify store survives Render restarts. Reserve the day before
     # launching either paid run, even if a request later times out.
     store = apify("POST", "key-value-stores", params={"name": "simpmafia-reach"})
@@ -130,9 +138,9 @@ def refresh(day, twitch_get):
     state["attempt"] = day
     apify("PUT", path, json=state)
     save_local(state)
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        jobs = [pool.submit(collect, platform, twitch_get)
-                for platform in ("twitch", "youtube", "instagram", "tiktok")]
+    with ThreadPoolExecutor(max_workers=2 + len(ACTORS)) as pool:
+        jobs = [pool.submit(collect, platform, twitch_get, accounts_by_member)
+                for platform in ("twitch", "youtube", *ACTORS)]
         counts = state.setdefault("counts", {})
         for job in jobs:
             for key, count in job.result().items():
@@ -148,10 +156,10 @@ def refresh(day, twitch_get):
         except requests.RequestException:
             if delay == 8:
                 raise
-    LOG.info("Updated reach for %d members", len(totals(state)["members"]))
+    LOG.info("Updated reach for %d members", len(totals(state, accounts_by_member)["members"]))
 
 
-def worker(day, twitch_get):
+def worker(day, twitch_get, accounts_by_member):
     global _retry_after
     try:
         # Render runs Linux. Coordinate Gunicorn workers on the same instance.
@@ -163,7 +171,7 @@ def worker(day, twitch_get):
                 except BlockingIOError:
                     return
             if read_local().get("attempt") != day:
-                refresh(day, twitch_get)
+                refresh(day, twitch_get, accounts_by_member)
     except Exception as error:
         _retry_after = time.monotonic() + 300
         LOG.warning("Reach storage unavailable (%s)", type(error).__name__)
@@ -179,10 +187,11 @@ def read_local():
 
 
 def snapshot(twitch_get):
+    accounts_by_member, _ = roster.current()
     day = datetime.now(timezone.utc).date().isoformat()
     state = read_local()
     configured = bool(os.environ.get("APIFY_API_TOKEN"))
     if (configured and state.get("attempt") != day and time.monotonic() >= _retry_after
             and _lock.acquire(blocking=False)):
-        threading.Thread(target=worker, args=(day, twitch_get), daemon=True).start()
-    return {**totals(state), "pending": configured and state.get("updated") != day}
+        threading.Thread(target=worker, args=(day, twitch_get, accounts_by_member), daemon=True).start()
+    return {**totals(state, accounts_by_member), "pending": configured and state.get("updated") != day}

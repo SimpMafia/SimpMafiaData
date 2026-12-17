@@ -5,6 +5,7 @@ import time
 from datetime import datetime, timezone
 from threading import Lock
 import reach
+import roster
 app = Flask(__name__)
 
 
@@ -125,10 +126,23 @@ def get_follower_counts2():
 
 @app.route("/streamers/", methods=['GET'])
 def streamer():
-    streamers = ['cm_nyc', 'snoozefighting', 'scentlessoppa', 'Rinzson', 'extrahotchicken', 'clearjoker',
-                 'chato__', 'keokeofofeo', 'crispyjenny', 'mommygivememilk', 'philski', 'Samx', 'salamigal',
-                 'nessalpaca', 'Domorobogato', 'stinkycarnival', 'commandercooder', 'hazelbunni', 'luxcess', 'ulumaika', 'tikitacotony', 'Ginasno1', 'aznricecakes', 'Koi_ana', 'Mysterium0619', 'prettygoodgaming_',  'cooksux']
-    return live_status(streamers)
+    _, channels = roster.current()
+    logins = sorted({login for names in channels.values() for login in names})
+    live = set()
+    for i in range(0, len(logins), 100):
+        streams = twitch_get("streams", user_login=logins[i:i + 100], first=100)
+        live.update(stream["user_login"].lower() for stream in streams["data"])
+    response = jsonify({key: int(any(name in live for name in names))
+                        for key, names in channels.items()})
+    response.headers["Access-Control-Allow-Origin"] = "*"
+    return response
+
+
+@app.errorhandler(roster.RosterUnavailable)
+def roster_unavailable(error):
+    response = jsonify(error="Member list temporarily unavailable")
+    response.headers["Access-Control-Allow-Origin"] = "*"
+    return response, 503
 
 
 @app.route("/reach/", methods=["GET"])
