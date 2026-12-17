@@ -132,15 +132,23 @@ def refresh(day, twitch_get, accounts_by_member):
     store = apify("POST", "key-value-stores", params={"name": "simpmafia-reach"})
     path = "key-value-stores/{}/records/ROSTER".format(store["data"]["id"])
     state = apify("GET", path)
+    platforms = ("twitch", "youtube", *ACTORS)
     if state.get("attempt") == day:
-        save_local(state)
-        return
+        # A completed snapshot from before X was enabled lacks both the
+        # reservation and X counts. Fill only that gap, once across restarts.
+        if (state.get("updated") != day or "x_attempt" in state
+                or any(key.startswith("x:") for key in state.get("counts", {}))
+                or not handles("x", accounts_by_member)):
+            save_local(state)
+            return
+        platforms = ("x",)
     state["attempt"] = day
+    state["x_attempt"] = day
     apify("PUT", path, json=state)
     save_local(state)
-    with ThreadPoolExecutor(max_workers=2 + len(ACTORS)) as pool:
+    with ThreadPoolExecutor(max_workers=len(platforms)) as pool:
         jobs = [pool.submit(collect, platform, twitch_get, accounts_by_member)
-                for platform in ("twitch", "youtube", *ACTORS)]
+                for platform in platforms]
         counts = state.setdefault("counts", {})
         for job in jobs:
             for key, count in job.result().items():
