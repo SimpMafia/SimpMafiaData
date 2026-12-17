@@ -115,7 +115,9 @@ def totals(state, accounts_by_member):
             "total": sum(counts[key]["count"] for key in accounts),
             "as_of": min(counts[key]["date"] for key in accounts),
         }
-    return {"members": members, "missing": missing, "updated": state.get("updated"),
+    # Only expose public counts for accounts currently showing Reach.
+    return {"members": members, "accounts": counts,
+            "missing": missing, "updated": state.get("updated"),
             "stale": [key for key, value in counts.items()
                       if value["date"] != state.get("updated")]}
 
