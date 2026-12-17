@@ -1,0 +1,28 @@
+name: Daily reach update
+on:
+  schedule:
+    - cron: '17 1 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Wake Render and check the daily snapshot
+        run: |
+          for attempt in {1..12}; do
+            if curl -fsS --max-time 90 https://simp-mafia-data-request.onrender.com/reach/ > result.json &&
+               jq -e '.updated == (now | strftime("%Y-%m-%d")) and (.members | length > 0)' result.json; then
+              jq '{updated, missing, stale}' result.json
+              if jq -e '(.missing + .stale) | length > 0' result.json >/dev/null; then
+                echo "::warning::Some accounts did not update. See missing and stale in this log."
+              fi
+              exit 0
+            fi
+            sleep 20
+          done
+          echo "::error::No current reach snapshot. Check Render logs and Apify permissions."
+          exit 1

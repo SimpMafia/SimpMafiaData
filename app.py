@@ -4,7 +4,7 @@ import requests
 import time
 from datetime import datetime, timezone
 from threading import Lock
-import json
+import reach
 app = Flask(__name__)
 
 
@@ -129,6 +129,14 @@ def streamer():
                  'chato__', 'keokeofofeo', 'crispyjenny', 'mommygivememilk', 'philski', 'Samx', 'salamigal',
                  'nessalpaca', 'Domorobogato', 'stinkycarnival', 'commandercooder', 'hazelbunni', 'luxcess', 'ulumaika', 'tikitacotony', 'Ginasno1', 'aznricecakes', 'Koi_ana', 'Mysterium0619', 'prettygoodgaming_',  'cooksux']
     return live_status(streamers)
+
+
+@app.route("/reach/", methods=["GET"])
+def member_reach():
+    response = jsonify(reach.snapshot(twitch_get))
+    response.headers["Access-Control-Allow-Origin"] = "*"
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 # YouTube media kit stats.
